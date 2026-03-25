@@ -1,0 +1,11 @@
+# 仮想環境
+.venv/
+# Python キャッシュ
+__pycache__/
+*.pyc
+# データファイル（大容量のため除外）
+data/raw/
+data/processed/
+db/*.duckdb
+# 環境変数（APIキーなど）
+.env
