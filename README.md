@@ -217,17 +217,3 @@ ETL 完了後、以下のチャートが表示される：
 | 広範な分析依頼かつ観点が未指定    | 分析観点の選択         |
 
 ---
-
-## .gitignore の推奨設定
-
-```
-.venv/
-__pycache__/
-*.pyc
-data/raw/
-data/processed/
-db/*.duckdb
-.env
-```
-
----
