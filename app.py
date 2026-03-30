@@ -1,41 +1,34 @@
-import streamlit as st
+﻿import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
+import os
 from datetime import datetime, timedelta
 import time
 import sys
 from pathlib import Path
-from dotenv import load_dotenv
 
-load_dotenv()
-
-# etl / analysis パッケージをインポートパスに追加
+# Add local packages to the import path
 sys.path.insert(0, str(Path(__file__).parent))
 from etl import run_pipeline
 from etl.load import query_prices
 from analysis import analyze, follow_up, AnalysisRequest
 
-# ─────────────────────────────────────────────
 # Page config
-# ─────────────────────────────────────────────
 st.set_page_config(
     page_title="JP Stock Analyzer",
-    page_icon="📈",
+    page_icon="JP",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# ─────────────────────────────────────────────
 # Custom CSS
-# ─────────────────────────────────────────────
 st.markdown(
     """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&family=Noto+Sans+JP:wght@300;400;500&display=swap');
 
-/* ── Global reset ── */
 html, body, [class*="css"] {
     font-family: 'Noto Sans JP', sans-serif;
     color: #e8e6e0;
@@ -44,7 +37,6 @@ html, body, [class*="css"] {
     background: #0d0f14;
 }
 
-/* ── Sidebar ── */
 section[data-testid="stSidebar"] {
     background: #111318;
     border-right: 1px solid #1e2029;
@@ -60,7 +52,6 @@ section[data-testid="stSidebar"] .stRadio label {
     color: #5a6070;
 }
 
-/* ── ETL status badge ── */
 .etl-badge {
     display: inline-flex;
     align-items: center;
@@ -84,7 +75,6 @@ section[data-testid="stSidebar"] .stRadio label {
 .etl-badge.error .etl-dot   { background: #ef4444; }
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
 
-/* ── Metric cards ── */
 .metric-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -132,7 +122,6 @@ section[data-testid="stSidebar"] .stRadio label {
 .metric-sub.pos { color: #10b981; }
 .metric-sub.neg { color: #ef4444; }
 
-/* ── Section headers ── */
 .section-header {
     display: flex;
     align-items: center;
@@ -159,7 +148,6 @@ section[data-testid="stSidebar"] .stRadio label {
     letter-spacing: 0.05em;
 }
 
-/* ── AI analysis box ── */
 .ai-box {
     background: #0f1117;
     border: 1px solid #1e2029;
@@ -180,7 +168,6 @@ section[data-testid="stSidebar"] .stRadio label {
     margin-bottom: 12px;
 }
 
-/* ── Pipeline log ── */
 .log-box {
     background: #080a0e;
     border: 1px solid #1e2029;
@@ -197,10 +184,8 @@ section[data-testid="stSidebar"] .stRadio label {
 .log-info { color: #3b82f6; }
 .log-warn { color: #f59e0b; }
 
-/* ── Plotly container tweaks ── */
 .js-plotly-plot .plotly .modebar { background: transparent !important; }
 
-/* ── Hide Streamlit chrome ── */
 #MainMenu, footer, header { visibility: hidden; }
 div[data-testid="stToolbar"] { display: none; }
 </style>
@@ -208,31 +193,29 @@ div[data-testid="stToolbar"] { display: none; }
     unsafe_allow_html=True,
 )
 
-# ─────────────────────────────────────────────
 # Session state init
-# ─────────────────────────────────────────────
 if "etl_status" not in st.session_state:
     st.session_state.etl_status = "idle"
 if "etl_logs" not in st.session_state:
     st.session_state.etl_logs = []
 if "df_price" not in st.session_state:
     st.session_state.df_price = None
-# AI 分析用 session state
+# AI session state
 if "ai_request" not in st.session_state:
-    st.session_state.ai_request = None  # AnalysisRequest オブジェクト
+    st.session_state.ai_request = None  # AnalysisRequest object
 if "ai_chat_history" not in st.session_state:
-    st.session_state.ai_chat_history = []  # 表示用チャット履歴 [{role, content}]
+    st.session_state.ai_chat_history = []  # Chat history for rendering [{role, content}]
 if "ai_pending_clarifications" not in st.session_state:
-    st.session_state.ai_pending_clarifications = []  # 未回答の追加質問リスト
+    st.session_state.ai_pending_clarifications = []  # Unanswered clarification questions
 if "ai_clarifications" not in st.session_state:
-    st.session_state.ai_clarifications = {}  # 追加質問への回答
+    st.session_state.ai_clarifications = {}  # Clarification answers
 if "ai_user_query" not in st.session_state:
-    st.session_state.ai_user_query = ""  # 入力中のユーザー質問""
+    st.session_state.ai_user_query = ""  # Current user query
+if "anthropic_api_key_input" not in st.session_state:
+    st.session_state.anthropic_api_key_input = ""
 
 
-# ─────────────────────────────────────────────
-# Dummy data generator (ETL未実装時のデモ用)
-# ─────────────────────────────────────────────
+# Dummy data generator for fallback use
 def generate_dummy_price(ticker: str, days: int = 365) -> pd.DataFrame:
     np.random.seed(hash(ticker) % 999)
     dates = pd.date_range(end=datetime.today(), periods=days, freq="B")
@@ -256,11 +239,9 @@ def generate_dummy_price(ticker: str, days: int = 365) -> pd.DataFrame:
     ).set_index("Date")
 
 
-# ─────────────────────────────────────────────
-# ETL 実行（本番）
-# ─────────────────────────────────────────────
+# ETL execution
 def run_etl_real(tickers: list, start: str, end: str):
-    """run_pipeline を呼び出してリアルタイムログを表示する。"""
+    """Run the ETL pipeline and stream logs to the UI."""
     logs = []
     log_placeholder = st.empty()
 
@@ -298,9 +279,7 @@ def run_etl_real(tickers: list, start: str, end: str):
     return log_placeholder
 
 
-# ─────────────────────────────────────────────
 # Chart builders
-# ─────────────────────────────────────────────
 CHART_THEME = dict(
     paper_bgcolor="rgba(0,0,0,0)",
     plot_bgcolor="rgba(0,0,0,0)",
@@ -313,7 +292,7 @@ CHART_THEME = dict(
 
 
 def make_candlestick(df: pd.DataFrame, ticker: str) -> go.Figure:
-    # 移動平均
+    # Add moving averages for the candlestick chart
     df = df.copy()
     df["MA5"] = df["Close"].rolling(5).mean()
     df["MA25"] = df["Close"].rolling(25).mean()
@@ -368,7 +347,7 @@ def make_volume_bar(df: pd.DataFrame) -> go.Figure:
             y=df["Volume"],
             marker_color=colors,
             marker_line_width=0,
-            name="出来高",
+            name="Volume",
             opacity=0.7,
         )
     )
@@ -394,7 +373,7 @@ def make_comparison(frames: dict) -> go.Figure:
         **CHART_THEME,
         height=320,
         hovermode="x unified",
-        yaxis_title="基準値 (初日=100)",
+        yaxis_title="Normalized Price (Start=100)",
     )
     return fig
 
@@ -424,9 +403,7 @@ def make_correlation_heatmap(frames: dict) -> go.Figure:
     return fig
 
 
-# ─────────────────────────────────────────────
-# AI 分析セッションのリセット
-# ─────────────────────────────────────────────
+# AI session reset
 def reset_ai_session():
     st.session_state.ai_request = None
     st.session_state.ai_chat_history = []
@@ -435,25 +412,23 @@ def reset_ai_session():
     st.session_state.ai_user_query = ""
 
 
-# ─────────────────────────────────────────────
 # Sidebar
-# ─────────────────────────────────────────────
 with st.sidebar:
     st.markdown(
-        """
-    <div style="padding: 20px 0 24px;">
-        <div style="font-family:'Syne',sans-serif;font-size:1.3rem;font-weight:800;
-                    color:#e8e6e0;letter-spacing:0.05em;">JP STOCK</div>
-        <div style="font-family:'DM Mono',monospace;font-size:0.65rem;
-                    letter-spacing:0.2em;color:#3b82f6;margin-top:2px;">ANALYZER</div>
-    </div>
-    """,
+        (
+            '<div style="padding: 20px 0 24px;">'
+            "<div style=\"font-family: 'Syne', sans-serif; font-size: 1.3rem; "
+            "font-weight: 800; color: #e8e6e0; letter-spacing: 0.05em;\">JP STOCK</div>"
+            "<div style=\"font-family: 'DM Mono', monospace; font-size: 0.65rem; "
+            "letter-spacing: 0.2em; color: #3b82f6; margin-top: 2px;\">ANALYZER</div>"
+            "</div>"
+        ),
         unsafe_allow_html=True,
     )
 
     st.markdown("---")
 
-    # ── 日経225銘柄リストをCSVから読み込む ──
+    # Load Nikkei 225 ticker list
     @st.cache_data
     def load_nikkei225():
         csv_path = Path(__file__).parent / "data" / "nikkei225.csv"
@@ -463,7 +438,7 @@ with st.sidebar:
 
     nk_df = load_nikkei225()
 
-    # セクターフィルター
+    # Sector filter
     sectors = ["すべて"] + sorted(nk_df["sector"].unique().tolist())
     selected_sector = st.selectbox("セクターで絞り込み", sectors, index=0)
 
@@ -473,61 +448,66 @@ with st.sidebar:
         else nk_df[nk_df["sector"] == selected_sector]
     )
 
-    # デフォルト選択（トヨタ・ソニー・キーエンス）
+    # Default ticker selection
     default_codes = {"7203.T", "6758.T", "6861.T"}
     default_labels = filtered_df[filtered_df["code"].isin(default_codes)][
         "label"
     ].tolist()
 
     selected_labels = st.multiselect(
-        "銘柄を選択（名前・コードで検索可）",
+        "銘柄を選択",
         options=filtered_df["label"].tolist(),
         default=[l for l in default_labels if l in filtered_df["label"].tolist()],
-        placeholder="銘柄名またはコードを入力...",
+        placeholder="コードまたは銘柄名で検索...",
     )
 
-    # label → code に変換
+    # Convert labels to ticker codes
     label_to_code = dict(zip(nk_df["label"], nk_df["code"]))
     selected_tickers = [label_to_code[l] for l in selected_labels if l in label_to_code]
 
-    # 選択中の銘柄数を表示
+    # Show selected ticker count
     if selected_tickers:
         st.markdown(
             f'<div class="etl-badge done"><span class="etl-dot"></span>'
-            f" {len(selected_tickers)} 銘柄選択中</div>",
+            f" {len(selected_tickers)} 銘柄を選択中</div>",
             unsafe_allow_html=True,
         )
 
     st.markdown("---")
 
-    # 期間
+    # Date range
     period_label = st.radio(
-        "取得期間", ["3ヶ月", "6ヶ月", "1年", "3年"], index=2, horizontal=True
+        "期間",
+        ["3M", "6M", "1Y", "3Y"],
+        index=2,
+        horizontal=True,
     )
-    period_days = {"3ヶ月": 90, "6ヶ月": 180, "1年": 365, "3年": 1095}[period_label]
+    period_days = {"3M": 90, "6M": 180, "1Y": 365, "3Y": 1095}[period_label]
     end_date = datetime.today()
     start_date = end_date - timedelta(days=period_days)
 
     st.markdown("---")
 
-    # APIキー
-    import os
+    sidebar_api_key = st.text_input(
+        "Anthropic API キー",
+        type="password",
+        key="anthropic_api_key_input",
+        help="入力したキーはこの Streamlit セッション内でのみ使用します。",
+    )
 
-    env_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if env_key:
+    if sidebar_api_key.strip():
         st.markdown(
-            '<div class="etl-badge done"><span class="etl-dot"></span> APIキー: .env から取得済み</div>',
+            '<div class="etl-badge done"><span class="etl-dot"></span> API キー: 入力済み</div>',
             unsafe_allow_html=True,
         )
     else:
-        st.warning(".env に ANTHROPIC_API_KEY が未設定です")
-
+        st.warning("AI 分析を使うには Anthropic API キーを入力してください。")
     st.markdown("---")
 
-    # ETL実行ボタン
+    # ETL trigger
     etl_disabled = len(selected_tickers) == 0
     if st.button(
-        "▶ ETL 実行", use_container_width=True, disabled=etl_disabled, type="primary"
+        "ETL を実行", use_container_width=True, disabled=etl_disabled, type="primary"
     ):
         st.session_state.etl_status = "running"
         st.session_state.etl_logs = []
@@ -541,47 +521,32 @@ with st.sidebar:
     }
     cls, label = badge_map[st.session_state.etl_status]
     st.markdown(
-        f"""
-    <div style="margin-top:10px;">
-        <div class="etl-badge {cls}">
-            <span class="etl-dot"></span> STATUS: {label}
-        </div>
-    </div>
-    """,
+        f'<div style="margin-top:10px;"><div class="etl-badge {cls}"><span class="etl-dot"></span> ステータス: {label}</div></div>',
         unsafe_allow_html=True,
     )
 
-# ─────────────────────────────────────────────
 # Main area
-# ─────────────────────────────────────────────
 
-# ── Header ──
 st.markdown(
-    """
-<div style="display:flex;align-items:flex-end;justify-content:space-between;
-            padding:8px 0 20px;border-bottom:1px solid #1e2029;margin-bottom:24px;">
-    <div>
-        <div style="font-family:'Syne',sans-serif;font-size:1.8rem;font-weight:800;
-                    color:#e8e6e0;letter-spacing:-0.01em;">日本株 分析ダッシュボード</div>
-        <div style="font-family:'DM Mono',monospace;font-size:0.7rem;
-                    color:#5a6070;margin-top:4px;letter-spacing:0.05em;">
-            yfinance → pandas/polars → DuckDB → AI Analysis
-        </div>
-    </div>
-</div>
-""",
+    (
+        '<div style="display:flex;align-items:flex-end;justify-content:space-between;'
+        'padding:8px 0 20px;border-bottom:1px solid #1e2029;margin-bottom:24px;">'
+        "<div>"
+        "<div style=\"font-family:'Syne',sans-serif;font-size:1.8rem;font-weight:800;"
+        "color:#e8e6e0;letter-spacing:-0.01em;\">日本株 分析ダッシュボード</div>"
+        "<div style=\"font-family:'DM Mono',monospace;font-size:0.7rem;"
+        "color:#5a6070;margin-top:4px;letter-spacing:0.05em;\">"
+        "yfinance / pandas / DuckDB / AI Analysis"
+        "</div>"
+        "</div>"
+        "</div>"
+    ),
     unsafe_allow_html=True,
 )
 
-# ── ETL 実行 ──
 if st.session_state.etl_status == "running":
     st.markdown(
-        """
-    <div class="section-header">
-        <span class="section-title">ETL パイプライン</span>
-        <span class="section-tag">実行中</span>
-    </div>
-    """,
+        '<div class="section-header"><span class="section-title">ETL Pipeline</span><span class="section-tag">RUNNING</span></div>',
         unsafe_allow_html=True,
     )
     run_etl_real(
@@ -589,28 +554,21 @@ if st.session_state.etl_status == "running":
     )
     st.rerun()
 
-# ── データがある場合のみ表示 ──
 if st.session_state.df_price is None:
-    # 初回：案内
+    # Empty state
     st.markdown(
-        """
-    <div style="margin-top:60px;text-align:center;">
-        <div style="font-family:'DM Mono',monospace;font-size:0.7rem;
-                    letter-spacing:0.15em;color:#2e333d;text-transform:uppercase;
-                    margin-bottom:16px;">Ready to analyze</div>
-        <div style="font-size:2.5rem;margin-bottom:12px;">📊</div>
-        <div style="font-family:'Syne',sans-serif;font-size:1.1rem;
-                    color:#4b5563;font-weight:600;">
-            左サイドバーで銘柄を選択し、<br>「ETL 実行」ボタンを押してください
-        </div>
-        <div style="margin-top:16px;font-family:'DM Mono',monospace;
-                    font-size:0.72rem;color:#2e333d;line-height:2;">
-            Extract → yfinance からデータ取得<br>
-            Transform → pandas で指標算出<br>
-            Load → DuckDB / Parquet に保存
-        </div>
-    </div>
-    """,
+        (
+            '<div style="margin-top:60px;text-align:center;">'
+            "<div style=\"font-family:'DM Mono',monospace;font-size:0.7rem;letter-spacing:0.15em;color:#2e333d;text-transform:uppercase;margin-bottom:16px;\">Ready to analyze</div>"
+            '<div style="font-size:2.5rem;margin-bottom:12px;">Data</div>'
+            "<div style=\"font-family:'Syne',sans-serif;font-size:1.1rem;color:#4b5563;font-weight:600;\">"
+            "サイドバーで銘柄を選択して ETL を実行してください。"
+            "</div>"
+            "<div style=\"margin-top:16px;font-family:'DM Mono',monospace;font-size:0.72rem;color:#2e333d;line-height:2;\">"
+            "Extract / Transform / Load"
+            "</div>"
+            "</div>"
+        ),
         unsafe_allow_html=True,
     )
     st.stop()
@@ -619,9 +577,8 @@ frames = st.session_state.df_price
 primary_ticker = selected_tickers[0] if selected_tickers else list(frames.keys())[0]
 df_primary = frames.get(primary_ticker, list(frames.values())[0])
 
-# ── ETL ログ (折りたたみ) ──
 if st.session_state.etl_logs:
-    with st.expander("ETL パイプライン ログ", expanded=False):
+    with st.expander("ETL ログ", expanded=False):
         html = "<div class='log-box'>"
         for k, m in st.session_state.etl_logs:
             cls = {"ok": "log-ok", "info": "log-info", "warn": "log-warn"}.get(k, "")
@@ -629,7 +586,6 @@ if st.session_state.etl_logs:
         html += "</div>"
         st.markdown(html, unsafe_allow_html=True)
 
-# ── メトリクスカード ──
 close = df_primary["Close"]
 latest = close.iloc[-1]
 prev = close.iloc[-2]
@@ -640,52 +596,39 @@ vol_avg = int(df_primary["Volume"].iloc[-5:].mean())
 
 cards = [
     (
-        "現在株価",
-        f"¥{latest:,.0f}",
-        f"{d_abs:+.0f}円 ({d_pct:+.2f}%)",
+        "現在値",
+        f"{latest:,.0f} 円",
+        f"{d_abs:+.0f} 円 ({d_pct:+.2f}%)",
         "green" if d_abs >= 0 else "red",
         "pos" if d_abs >= 0 else "neg",
     ),
     (
         "前日比",
         f"{d_pct:+.2f}%",
-        f"前日終値: ¥{prev:,.0f}",
+        f"前日終値: {prev:,.0f} 円",
         "green" if d_abs >= 0 else "red",
         "",
     ),
     (
-        "1ヶ月騰落率",
+        "1か月騰落率",
         f"{ret_1m:+.2f}%",
-        "直近22営業日",
+        "およそ 22 営業日",
         "green" if ret_1m >= 0 else "red",
         "",
     ),
-    ("平均出来高(5日)", f"{vol_avg/1e6:.2f}M", "直近5営業日平均", "amber", ""),
+    ("平均出来高 (5日)", f"{vol_avg/1e6:.2f}M", "直近 5 日平均", "amber", ""),
 ]
 
 cols = st.columns(4)
 for col, (label, value, sub, color, sub_cls) in zip(cols, cards):
     with col:
         st.markdown(
-            f"""
-        <div class="metric-card {color}">
-            <div class="metric-label">{label}</div>
-            <div class="metric-value">{value}</div>
-            <div class="metric-sub {sub_cls}">{sub}</div>
-        </div>
-        """,
+            f'<div class="metric-card {color}"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-sub {sub_cls}">{sub}</div></div>',
             unsafe_allow_html=True,
         )
 
-# ── ローソク足チャート ──
 st.markdown(
-    f"""
-<div class="section-header">
-    <span class="section-title">ローソク足チャート</span>
-    <span class="section-tag">{primary_ticker}</span>
-    <span class="section-tag">MA5 / MA25 / MA75</span>
-</div>
-""",
+    f'<div class="section-header"><span class="section-title">Price Chart</span><span class="section-tag">{primary_ticker}</span><span class="section-tag">MA5 / MA25 / MA75</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -696,11 +639,7 @@ st.plotly_chart(
 )
 
 st.markdown(
-    """
-<div class="section-header" style="margin-top:4px;">
-    <span class="section-title">出来高</span>
-</div>
-""",
+    '<div class="section-header" style="margin-top:4px;"><span class="section-title">Volume</span></div>',
     unsafe_allow_html=True,
 )
 st.plotly_chart(
@@ -709,15 +648,9 @@ st.plotly_chart(
     config={"displayModeBar": False},
 )
 
-# ── 銘柄比較（複数選択時） ──
 if len(frames) > 1:
     st.markdown(
-        """
-    <div class="section-header">
-        <span class="section-title">銘柄比較</span>
-        <span class="section-tag">基準日=100</span>
-    </div>
-    """,
+        '<div class="section-header"><span class="section-title">Comparison</span><span class="section-tag">Index=100</span></div>',
         unsafe_allow_html=True,
     )
     col_a, col_b = st.columns([3, 2])
@@ -729,11 +662,7 @@ if len(frames) > 1:
         )
     with col_b:
         st.markdown(
-            """
-        <div class="section-header" style="margin-top:0;">
-            <span class="section-title">相関ヒートマップ</span>
-        </div>
-        """,
+            '<div class="section-header" style="margin-top:0;"><span class="section-title">Correlation</span></div>',
             unsafe_allow_html=True,
         )
         st.plotly_chart(
@@ -742,69 +671,51 @@ if len(frames) > 1:
             config={"displayModeBar": False},
         )
 
-# ── AI 分析（自然言語チャット） ──
 st.markdown(
-    """
-<div class="section-header">
-    <span class="section-title">AI 分析</span>
-    <span class="section-tag">Claude API</span>
-    <span class="section-tag">自然言語で質問</span>
-</div>
-""",
+    '<div class="section-header"><span class="section-title">AI Analysis</span><span class="section-tag">Claude API</span><span class="section-tag">Sidebar Key Input</span></div>',
     unsafe_allow_html=True,
 )
 
-import os
-
-api_key_available = bool(os.getenv("ANTHROPIC_API_KEY"))
+api_key_available = bool(st.session_state.anthropic_api_key_input.strip())
 
 if not api_key_available:
     st.markdown(
-        """
-    <div style="font-family:'DM Mono',monospace;font-size:0.72rem;
-                color:#f59e0b;padding:8px 0;">
-        .env ファイルに ANTHROPIC_API_KEY を設定すると AI 分析が有効になります
-    </div>
-    """,
+        '<div style="font-family:\'DM Mono\',monospace;font-size:0.72rem;color:#f59e0b;padding:8px 0;">サイドバーに Anthropic API キー を入力すると AI 分析が有効になります。</div>',
         unsafe_allow_html=True,
     )
 else:
-    # ── チャット履歴の表示 ──
+    # Render chat history
     for msg in st.session_state.ai_chat_history:
         role = msg["role"]
         content_text = msg["content"]
         if role == "user":
             st.markdown(
-                f"""
-            <div style="background:#161920;border:1px solid #1e2029;border-radius:6px;
-                        padding:12px 16px;margin-bottom:8px;">
-                <div style="font-family:'DM Mono',monospace;font-size:0.65rem;
-                            color:#5a6070;margin-bottom:6px;">あなた</div>
-                <div style="font-size:0.88rem;color:#c9c7c0;">{content_text}</div>
-            </div>""",
+                (
+                    '<div style="background:#161920;border:1px solid #1e2029;border-radius:6px;'
+                    'padding:12px 16px;margin-bottom:8px;">'
+                    "<div style=\"font-family:'DM Mono',monospace;font-size:0.65rem;color:#5a6070;margin-bottom:6px;\">ユーザー</div>"
+                    f'<div style="font-size:0.88rem;color:#c9c7c0;">{content_text}</div>'
+                    "</div>"
+                ),
                 unsafe_allow_html=True,
             )
         else:
             st.markdown(
-                f"""
-            <div class="ai-box" style="margin-bottom:8px;">
-                <div class="ai-header">▎ Claude</div>
-                {content_text}
-            </div>""",
+                f'<div class="ai-box" style="margin-bottom:8px;"><div class="ai-header">Claude</div>{content_text}</div>',
                 unsafe_allow_html=True,
             )
 
-    # ── 追加質問（選択肢ボタン）の表示 ──
+    # Render clarification questions
     if st.session_state.ai_pending_clarifications:
         for cq in st.session_state.ai_pending_clarifications:
             st.markdown(
-                f"""
-            <div style="background:#0f1117;border:1px solid #1e2029;border-left:3px solid #f59e0b;
-                        border-radius:6px;padding:14px 18px;margin-bottom:10px;">
-                <div style="font-family:'DM Mono',monospace;font-size:0.65rem;
-                            color:#f59e0b;margin-bottom:8px;">▎ 追加情報が必要です</div>
-                <div style="font-size:0.88rem;color:#c9c7c0;margin-bottom:10px;">{cq.question}</div>
-            </div>""",
+                (
+                    '<div style="background:#0f1117;border:1px solid #1e2029;border-left:3px solid #f59e0b;'
+                    'border-radius:6px;padding:14px 18px;margin-bottom:10px;">'
+                    "<div style=\"font-family:'DM Mono',monospace;font-size:0.65rem;color:#f59e0b;margin-bottom:8px;\">追加質問</div>"
+                    f'<div style="font-size:0.88rem;color:#c9c7c0;margin-bottom:10px;">{cq.question}</div>'
+                    "</div>"
+                ),
                 unsafe_allow_html=True,
             )
 
@@ -816,10 +727,10 @@ else:
                     ):
                         st.session_state.ai_clarifications[cq.key] = opt
                         st.session_state.ai_pending_clarifications = []
-                        # 追加質問回答後に分析を再実行
+                        # Re-run analysis after the user answers
                         req = st.session_state.ai_request
                         req.clarifications = st.session_state.ai_clarifications
-                        with st.spinner("Claude が分析中..."):
+                        with st.spinner("Claude が回答を生成中です..."):
                             result = analyze(req)
                         if result.needs_clarification:
                             st.session_state.ai_pending_clarifications = (
@@ -831,30 +742,30 @@ else:
                             )
                         st.rerun()
 
-    # ── 質問入力フォーム ──
+    # Input form
     st.markdown("<div style='margin-top:16px;'>", unsafe_allow_html=True)
 
-    # session_state でテキストを管理することで
-    # ボタンの disabled 判定を確実に行う
+    # Keep the text area value in session state
+    # The send button reads from session state
     if "ai_input_text" not in st.session_state:
         st.session_state.ai_input_text = ""
 
     user_input = st.text_area(
-        "質問を入力してください",
-        placeholder="例：選択した銘柄のうち、3年後に売却する際に最も利益が出る銘柄が知りたいです。点数をつけてください。",
+        "質問を入力",
+        placeholder="例: この銘柄の直近3か月の動きを要約してください。",
         height=90,
         key="ai_input_area",
         label_visibility="collapsed",
     )
-    # text_area の現在値を都度同期
+    # Keep current text for the next rerun
     st.session_state.ai_input_text = user_input
 
     btn_col1, btn_col2, _ = st.columns([1, 1, 3])
     with btn_col1:
-        # disabled を使わず常に表示し、空のときは押しても何もしない
+        # The click handler reads from session state
         send_btn = st.button("送信", use_container_width=True, type="primary")
     with btn_col2:
-        if st.button("会話をリセット", use_container_width=True):
+        if st.button("履歴をリセット", use_container_width=True):
             reset_ai_session()
             st.session_state.ai_input_text = ""
             st.rerun()
@@ -864,19 +775,19 @@ else:
         if not query:
             st.warning("質問を入力してください。")
         else:
-            # フォローアップ（会話継続）か新規質問かを判断
+            # Follow-up question
             if st.session_state.ai_request and st.session_state.ai_chat_history:
-                # フォローアップ
+                # Continue the existing conversation
                 st.session_state.ai_chat_history.append(
                     {"role": "user", "content": query}
                 )
-                with st.spinner("Claude が推論中... しばらくお待ちください"):
+                with st.spinner("Claude が回答を生成中です..."):
                     result = follow_up(query, st.session_state.ai_request)
                 st.session_state.ai_chat_history.append(
                     {"role": "assistant", "content": result.answer}
                 )
             else:
-                # 新規質問
+                # First question
                 st.session_state.ai_chat_history.append(
                     {"role": "user", "content": query}
                 )
@@ -885,9 +796,10 @@ else:
                     tickers=selected_tickers,
                     clarifications=st.session_state.ai_clarifications,
                     chat_history=[],
+                    api_key=st.session_state.anthropic_api_key_input.strip(),
                 )
                 st.session_state.ai_request = req
-                with st.spinner("Claude が推論中... しばらくお待ちください"):
+                with st.spinner("Claude が回答を生成中です..."):
                     result = analyze(req)
                 if result.needs_clarification:
                     st.session_state.ai_pending_clarifications = (
@@ -900,14 +812,8 @@ else:
             st.session_state.ai_input_text = ""
             st.rerun()
 
-# ── Data table ──
 st.markdown(
-    """
-<div class="section-header">
-    <span class="section-title">生データ（加工済み）</span>
-    <span class="section-tag">DuckDB クエリ結果</span>
-</div>
-""",
+    '<div class="section-header"><span class="section-title">Data Table</span><span class="section-tag">DuckDB Query Result</span></div>',
     unsafe_allow_html=True,
 )
 
@@ -925,15 +831,11 @@ st.dataframe(
     height=280,
 )
 
-# ── Footer ──
 st.markdown(
-    """
-<div style="margin-top:48px;padding-top:16px;border-top:1px solid #1e2029;
-            font-family:'DM Mono',monospace;font-size:0.65rem;color:#2e333d;
-            letter-spacing:0.08em;text-align:center;">
-    JP STOCK ANALYZER — Portfolio Project &nbsp;|&nbsp;
-    yfinance · pandas · DuckDB · Streamlit · Claude API
-</div>
-""",
+    '<div style="margin-top:48px;padding-top:16px;border-top:1px solid #1e2029;font-family:\'DM Mono\',monospace;font-size:0.65rem;color:#2e333d;letter-spacing:0.08em;text-align:center;">JP STOCK ANALYZER | yfinance | pandas | DuckDB | Streamlit | Claude API</div>',
     unsafe_allow_html=True,
 )
+
+
+
+

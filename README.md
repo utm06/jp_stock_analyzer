@@ -1,219 +1,119 @@
-# Stock Analyzer
+﻿# Stock Analyzer
 
-日本株（日経225銘柄）の ETL パイプライン + AI 分析ダッシュボード。
-データエンジニアリングのポートフォリオ用途として開発。
+日本株データを対象に、ETL と可視化、AI 分析を 1 つの Streamlit アプリで扱うサンプルです。
 
----
+- データ取得: `yfinance`
+- 変換: `pandas`
+- 保存: `Parquet`, `DuckDB`
+- UI: `Streamlit`
+- AI 分析: `Anthropic Claude API`
 
-## 目的
+## 機能
 
-- ETL 設計・DWH 代替構成・AI 連携を一つのアプリで実証する
-- yfinance で取得した実株価データを ETL パイプラインで加工・保存し、自然言語で AI 分析できる
-
----
-
-## 技術スタック
-
-### 本番環境との対応表
-
-| 本番（有料）             | 本アプリ（無料）         | 役割                     |
-|--------------------------|--------------------------|--------------------------|
-| Snowflake      | DuckDB                   | SQL 分析・集計（DWH 層） |
-| Databricks / Spark       | pandas                   | ETL・データ変換処理      |
-| AWS Glue / EMR           | Python スクリプト        | ETL パイプライン         |
-| S3 / データレイク        | Parquet（ローカル）      | 生データ保存             |
-| 分析ツール           | Claude API               | AI 自然言語分析          |
-
-### 使用ライブラリ
-
-| ライブラリ       | 用途                              |
-|------------------|-----------------------------------|
-| streamlit        | Web UI フレームワーク             |
-| yfinance         | Yahoo Finance から株価データ取得  |
-| pandas           | データ加工・テクニカル指標算出    |
-| duckdb           | ローカル SQL エンジン（DWH 代替） |
-| pyarrow          | Parquet ファイル読み書き          |
-| plotly           | インタラクティブチャート          |
-| anthropic        | Claude API クライアント           |
-| python-dotenv    | 環境変数（APIキー）管理           |
-
----
-
-## ディレクトリ構成
-
-```
-data_analyzer/
-├── app.py                    # Streamlit メイン画面
-├── requirements.txt          # 依存ライブラリ
-├── .env                      # APIキー（Git 管理外）
-├── .gitignore
-│
-├── etl/                      # ETL パイプライン（純粋ロジック・AI なし）
-│   ├── __init__.py           # run_pipeline() エントリーポイント
-│   ├── extract.py            # yfinance からデータ取得
-│   ├── transform.py          # データ加工・テクニカル指標算出
-│   └── load.py               # Parquet 保存 + DuckDB 投入
-│
-├── analysis/                 # AI 分析（Claude API 連携）
-│   ├── __init__.py
-│   └── ai_analysis.py        # 自然言語クエリ → Claude API
-│
-├── data/
-│   ├── nikkei225.csv         # 日経225銘柄マスタ（コード・名前・セクター）
-│   ├── raw/                  # Parquet ファイル（生データ保存先）
-│   └── processed/            # 加工済みデータ保存先（将来用）
-│
-└── db/
-    └── stocks.duckdb         # DuckDB データベースファイル
-```
-
----
+- 日経225ベースの銘柄リストから対象銘柄を選択
+- `yfinance` から価格データを取得して ETL を実行
+- DuckDB / Parquet に保存
+- ローソク足、出来高、比較チャート、相関ヒートマップを表示
+- サイドバーに入力した Anthropic API キーで AI 分析を実行
 
 ## セットアップ
 
-```bash
-# 1. 仮想環境を作成・有効化
+```powershell
 python -m venv .venv
-
-# Windows
 .venv\Scripts\activate
-
-# 2. 依存ライブラリをインストール
 pip install -r requirements.txt
-
-# 3. .env ファイルを編集して APIキーを設定
-# ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxx
-
-# 4. アプリを起動
 streamlit run app.py
 ```
 
----
-
 ## 使い方
 
-### 銘柄を選ぶ
+1. サイドバーでセクターを絞り込みます。
+2. 分析したい銘柄を選択します。
+3. 期間を選びます。
+4. 必要なら Anthropic API キーをサイドバーに入力します。
+5. `ETL を実行` を押してデータを取り込みます。
+6. メイン画面でチャートやテーブルを確認します。
+7. AI 分析欄で質問を入力します。
 
-サイドバーで以下の操作が可能：
+## API キー
 
-- **セクターで絞り込み**：電気機器・自動車・銀行業など業種でフィルタリング
-- **銘柄検索**：名前（例：「トヨタ」）またはコード（例：「7203」）で検索
-- 日経225の代表約220社から複数選択可能
+`.env` は使っていません。Anthropic API キーは Streamlit のサイドバー入力欄から、このセッション中だけ利用します。
 
-### ETL を実行する
+## ディレクトリ構成
 
-「▶ ETL 実行」ボタンを押すと、以下の3ステップが自動実行される：
-
-```
-Extract   → yfinance から選択銘柄の OHLCV データを取得
-Transform → データ品質チェック・テクニカル指標を算出
-Load      → Parquet ファイルと DuckDB に保存
-```
-
-実行中はリアルタイムでログが表示される。
-
-### チャートを確認する
-
-ETL 完了後、以下のチャートが表示される：
-
-| チャート               | 内容                                                   |
-|------------------------|--------------------------------------------------------|
-| メトリクスカード       | 現在株価・前日比・1ヶ月騰落率・出来高                  |
-| ローソク足チャート     | 始値・高値・安値・終値 + MA5 / MA25 / MA75             |
-| 出来高バーチャート     | 日別出来高（陽線・陰線で色分け）                       |
-| 銘柄比較チャート       | 複数銘柄を基準日=100 に正規化して比較                  |
-| 相関ヒートマップ       | 銘柄間の日次リターン相関係数                           |
-| データテーブル         | 直近30日の OHLCV + 指標データ（DuckDB クエリ結果）     |
-
-### AI に自然言語で質問する
-
-テキストエリアに自由入力で質問できる。
-
-**質問例：**
-```
-選択した3銘柄のうち、3年後に売却する際に最も利益が出る銘柄を
-点数付きで教えてください。
+```text
+data_analyzer/
+├── app.py
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── .codexignore
+├── analysis/
+│   ├── __init__.py
+│   └── ai_analysis.py
+├── etl/
+│   ├── __init__.py
+│   ├── extract.py
+│   ├── transform.py
+│   └── load.py
+├── data/
+│   ├── nikkei225.csv
+│   └── raw/
+└── db/
+    └── stocks.duckdb
 ```
 
-**追加質問機能：**
-質問の情報が不足している場合、AI が選択肢ボタンを自動表示する。
+## ETL の流れ
 
-```
-投資期間を教えてください
-  [短期（3ヶ月以内）] [中期（6ヶ月〜1年）] [長期（3年以上）] [期間は問わない]
+### Extract
 
-リスク許容度を教えてください
-  [低リスク重視] [中程度] [高リスク許容]
-```
+- `yfinance` から OHLCV を取得
 
-**フォローアップ質問：**
-回答後もそのまま追加質問できる（会話履歴を引き継ぐ）。
-「会話をリセット」ボタンで新しい分析を開始できる。
+### Transform
 
----
+- 欠損や異常値を整形
+- 移動平均や RSI などの指標を追加
 
-## ETL の詳細
+### Load
 
-### Extract（`etl/extract.py`）
+- `data/raw/*.parquet` に保存
+- `db/stocks.duckdb` に保存
 
-- `yfinance.download()` で OHLCV データを取得
-- 複数銘柄の MultiIndex を銘柄ごとに分割
-- リトライ処理（最大3回）付き
+## AI 分析
 
-### Transform（`etl/transform.py`）
+AI 分析では、選択銘柄の価格データと指標データを DuckDB から取得し、質問文と合わせて Claude に渡します。
 
-純粋なロジック関数の集まり（同じ入力 → 常に同じ出力）。
+公開 API は次です。
 
-**データ品質チェック：**
-- 重複インデックスの除去
-- 欠損値の前方補完（取引停止日対応）
-- 外れ値の検出（±5σ超を記録）
-- High < Low などの異常値チェック
+- `analysis.analyze`
+- `analysis.follow_up`
+- `analysis.AnalysisRequest`
+- `analysis.AnalysisResult`
 
-**テクニカル指標：**
+## 依存ライブラリ
 
-| 指標               | 内容                                                     |
-|--------------------|----------------------------------------------------------|
-| MA5 / MA25 / MA75  | 単純移動平均（5日・25日・75日）                          |
-| RSI（14日）        | 相対力指数。70超=買われすぎ、30未満=売られすぎの目安     |
-| ボリンジャーバンド | MA20 ± 2σ の上限・中線・下限                            |
-| MACD               | EMA(12) − EMA(26)。シグナル線・ヒストグラムも算出        |
-| 騰落率             | 日次・週次（5日）・月次（21日）・累積・対数リターン      |
+- `streamlit`
+- `yfinance`
+- `pandas`
+- `polars`
+- `plotly`
+- `duckdb`
+- `anthropic`
+- `numpy`
+- `pyarrow`
 
-### Load（`etl/load.py`）
+## Git Push 手順
 
-**Parquet（データレイク層）：**
-- `data/raw/{ticker}.parquet` に銘柄ごとに保存
-- Snappy 圧縮
+ソースコード修正後に Git へ反映する手順です。
 
-**DuckDB（DWH層）：**
-- `prices` テーブル：OHLCV データ
-- `indicators` テーブル：テクニカル指標
-- `(date, ticker)` を主キーとして UPSERT（冪等性を保証）
-- `query_prices()` / `query_indicators()` で SQL クエリも可能
-
----
-
-## AI 分析の詳細
-
-### プロンプト構造
-
-```
-[システムプロンプト]  ← ベース指示（分析の原則・フォーマット・免責）
-        ↓
-[ユーザーメッセージ]
-  ├─ 対象銘柄
-  ├─ DuckDB から取得したデータ文脈（株価・指標・騰落率など）
-  ├─ 追加質問への回答（あれば）
-  └─ ユーザーの質問
+```powershell
+git status
+git add .
+git commit -m "Update app and documentation"
+git push origin <branch-name>
 ```
 
-### 追加質問のトリガー条件
+補足:
 
-| 条件                              | 追加質問の内容         |
-|-----------------------------------|------------------------|
-| 投資期間が質問に含まれていない    | 短期・中期・長期の選択 |
-| 推奨・比較系の質問かつリスク未指定 | リスク許容度の選択    |
-| 広範な分析依頼かつ観点が未指定    | 分析観点の選択         |
-
----
+- `<branch-name>` は現在作業しているブランチ名に置き換えてください。
+- 変更ファイルが増えた場合は `git add` の対象を適宜追加してください。

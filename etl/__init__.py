@@ -1,9 +1,8 @@
-"""
-etl/__init__.py
-===============
-ETL パイプラインのエントリーポイント。
+﻿"""
+ETL pipeline entry point.
 
-Streamlit の「ETL 実行」ボタンから呼び出す関数を公開する。
+Streamlit UI から使いやすいように、進捗ログを yield しながら
+extract -> transform -> load を順に実行します。
 """
 
 import logging
@@ -23,42 +22,23 @@ def run_pipeline(
     end: date | str,
     interval: str = "1d",
 ) -> Generator[tuple[str, str], None, dict]:
-    """
-    ETL パイプラインを実行し、各ステップのログを yield する。
-
-    Streamlit 側では st.empty() と組み合わせてリアルタイムログ表示に使う。
-
-    Usage (Streamlit):
-        for level, msg in run_pipeline(tickers, start, end):
-            log_placeholder.markdown(msg)
-
-    Yields
-    ------
-    tuple[str, str]: (level, message)
-        level: "info" | "ok" | "warn" | "error"
-
-    Returns (via StopIteration.value)
-    -------
-    dict: パイプライン実行結果のサマリー
-    """
+    """Run the ETL pipeline and yield progress logs."""
     result = {}
 
     try:
-        # ── Extract ──
         yield "info", f"[EXTRACT] yfinance から取得開始: {tickers}"
-        yield "info", f"[EXTRACT] 期間: {start} → {end} / interval={interval}"
+        yield "info", f"[EXTRACT] 期間: {start} - {end} / interval={interval}"
 
         raw_frames = extract_prices(tickers, start, end, interval)
 
         if not raw_frames:
-            yield "error", "[EXTRACT] データが取得できませんでした。銘柄コードを確認してください。"
+            yield "error", "[EXTRACT] データを取得できませんでした。銘柄コードを確認してください。"
             return result
 
         for ticker, df in raw_frames.items():
             yield "ok", f"[EXTRACT] {ticker}: {len(df)} 行取得"
 
-        # ── Transform ──
-        yield "info", "[TRANSFORM] データ品質チェック中..."
+        yield "info", "[TRANSFORM] データ変換を実行中..."
         transformed_frames, quality_reports = transform(raw_frames)
 
         for report in quality_reports:
@@ -68,27 +48,26 @@ def run_pipeline(
             else:
                 yield "ok", f"[TRANSFORM] {report.ticker}: 品質チェック OK"
 
-        yield "ok", "[TRANSFORM] テクニカル指標算出完了（MA / RSI / BB / MACD）"
-        yield "ok", "[TRANSFORM] 騰落率・累積リターン算出完了"
+        yield "ok", "[TRANSFORM] テクニカル指標の計算が完了しました"
+        yield "ok", "[TRANSFORM] リターン指標の計算が完了しました"
 
-        # ── Load ──
-        yield "info", "[LOAD] Parquet ファイルに書き込み中..."
-        yield "info", "[LOAD] DuckDB にデータを投入中..."
+        yield "info", "[LOAD] Parquet に保存中..."
+        yield "info", "[LOAD] DuckDB に保存中..."
 
         result = load(transformed_frames)
 
         for ticker, path in result["parquet_paths"].items():
-            yield "ok", f"[LOAD] {path.name} 保存完了"
+            yield "ok", f"[LOAD] {path.name} を保存しました"
 
         yield "ok", f"[LOAD] DuckDB prices: {result['duckdb_prices_rows']} 行"
         yield "ok", f"[LOAD] DuckDB indicators: {result['duckdb_indicators_rows']} 行"
-        yield "ok", "✓ ETL パイプライン正常終了"
+        yield "ok", "[ETL] パイプラインが完了しました"
 
         result["transformed_frames"] = transformed_frames
         result["quality_reports"] = quality_reports
 
     except Exception as e:
-        logger.exception("[ETL] 予期しないエラー")
+        logger.exception("[ETL] Unexpected error")
         yield "error", f"[ETL] エラー: {e}"
 
     return result

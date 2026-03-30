@@ -1,0 +1,11 @@
+﻿# 莉ｮ諠ｳ迺ｰ蠅・
+.venv/
+# Python 繧ｭ繝｣繝・す繝･
+__pycache__/
+*.pyc
+# 繝・・繧ｿ繝輔ぃ繧､繝ｫ・亥､ｧ螳ｹ驥上・縺溘ａ髯､螟厄ｼ・
+data/raw/
+data/processed/
+db/*.duckdb
+# 迺ｰ蠅・､画焚・・PI繧ｭ繝ｼ縺ｪ縺ｩ・・
+
